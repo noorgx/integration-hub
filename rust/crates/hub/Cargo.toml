@@ -1,0 +1,19 @@
+[package]
+name = "hub"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+common = { path = "../common" }
+axum.workspace = true
+tokio.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+hex.workspace = true
+rand.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tower-http.workspace = true

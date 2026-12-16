@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Integration hub</title>
+<style>
+  :root { --b: #e5e7eb; --t: #111827; --m: #6b7280; --ok: #047857; --bad: #b91c1c; --warn: #b45309; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--t); background: #f9fafb; }
+  header { background: #fff; border-bottom: 1px solid var(--b); padding: 14px 24px; display: flex; gap: 16px; align-items: center; }
+  header b { font-size: 15px; }
+  header .tag { margin-left: auto; font-size: 12px; border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; padding: 2px 8px; border-radius: 4px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 24px; }
+  .tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 20px; }
+  .tile { background: #fff; border: 1px solid var(--b); border-radius: 8px; padding: 12px 14px; }
+  .tile .k { color: var(--m); font-size: 12px; }
+  .tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  section { background: #fff; border: 1px solid var(--b); border-radius: 8px; margin-bottom: 20px; }
+  section h2 { font-size: 14px; margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--b); display: flex; align-items: center; gap: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 14px; border-bottom: 1px solid #f3f4f6; white-space: nowrap; }
+  th { color: var(--m); font-weight: 500; font-size: 12px; }
+  td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+  td.wrap { white-space: normal; max-width: 420px; color: var(--m); font-size: 12px; }
+  .pill { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--b); }
+  .done, .ok { color: var(--ok); border-color: #a7f3d0; background: #ecfdf5; }
+  .dead, .broken { color: var(--bad); border-color: #fecaca; background: #fef2f2; }
+  .accepted { color: var(--warn); border-color: #fde68a; background: #fffbeb; }
+  button, select { font: inherit; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  button:hover { border-color: #9ca3af; }
+  .muted { color: var(--m); font-weight: 400; font-size: 12px; }
+</style>
+</head>
+<body>
+<header><b>Integration hub</b><span class="muted">operator view</span><span class="tag">Showcase: simulated providers</span></header>
+<main>
+  <div class="tiles" id="tiles"></div>
+  <section>
+    <h2>Dead letters <span class="muted">permanent or exhausted failures; replay reuses the same idempotency keys</span><span id="audit" style="margin-left:auto"></span></h2>
+    <table><thead><tr><th>ID</th><th>Kind</th><th>Ref</th><th>Reason</th><th class="r">Attempts</th><th>Created</th><th></th></tr></thead><tbody id="dl"></tbody></table>
+  </section>
+  <section>
+    <h2>Latest events <select id="status"><option value="">all</option><option>done</option><option>accepted</option><option>dead</option></select></h2>
+    <table><thead><tr><th>Provider</th><th>Event</th><th>Type</th><th>Status</th><th class="r">Times sent</th><th>Received</th></tr></thead><tbody id="ev"></tbody></table>
+  </section>
+</main>
+<script>
+const key = sessionStorage.getItem('apikey') || prompt('Operator API key') || '';
+sessionStorage.setItem('apikey', key);
+const api = (path, opts = {}) => fetch(path, { ...opts, headers: { apikey: key } }).then(r => r.ok ? r.json() : Promise.reject(r.status));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const t = s => new Date(s).toLocaleTimeString();
+async function load() {
+  const [s, dl, ev, au] = await Promise.all([api('/api/stats'), api('/api/dead-letters'),
+    api('/api/events?limit=25' + (status.value ? '&status=' + status.value : '')), api('/api/audit/verify')]);
+  const tiles = [['Events', s.events], ['Deliveries received', s.deliveries_received], ['Done', s.done], ['Dead', s.dead],
+                 ['Outbound delivered', s.outbound_delivered], ['Audit entries', s.audit_entries]];
+  document.getElementById('tiles').innerHTML = tiles.map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${Number(v).toLocaleString()}</div></div>`).join('');
+  document.getElementById('audit').innerHTML = au.intact ? `<span class="pill ok">audit chain intact, ${au.entries.toLocaleString()} entries</span>`
+    : `<span class="pill broken">audit chain broken at ${au.first_broken_seq}</span>`;
+  document.getElementById('dl').innerHTML = dl.length ? dl.map(d => `<tr><td>${d.id}</td><td>${esc(d.kind)}</td><td>${esc(d.ref)}</td>
+    <td class="wrap">${esc(d.reason)}</td><td class="r">${d.attempts}</td><td>${t(d.created_at)}</td>
+    <td><button onclick="replay(${d.id})">Replay</button></td></tr>`).join('') : '<tr><td colspan="7" class="muted">None open</td></tr>';
+  document.getElementById('ev').innerHTML = ev.map(e => `<tr><td>${esc(e.provider)}</td><td>${esc(e.event_id)}</td><td>${esc(e.event_type)}</td>
+    <td><span class="pill ${e.status}">${e.status}</span></td><td class="r">${e.deliveries}</td><td>${t(e.received_at)}</td></tr>`).join('');
+}
+async function replay(id) { await api(`/api/dead-letters/${id}/replay`, { method: 'POST' }); setTimeout(load, 1500); }
+status.onchange = load;
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>

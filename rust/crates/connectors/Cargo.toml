@@ -1,0 +1,17 @@
+[package]
+name = "connectors"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+common = { path = "../common" }
+axum.workspace = true
+tokio.workspace = true
+redis.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tower-http.workspace = true
