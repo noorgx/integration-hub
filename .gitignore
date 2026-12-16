@@ -1,0 +1,8 @@
+.cache/
+node_modules/
+dist/
+target/
+*.tfstate*
+deploy/terraform/.terraform/
+load/results/
+.playwright-mcp/

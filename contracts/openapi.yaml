@@ -1,0 +1,160 @@
+openapi: 3.1.0
+info:
+  title: Integration hub
+  version: 0.1.0
+  description: Webhook intake from outside providers and the operator API (events, dead letters, replay, audit).
+servers:
+  - url: http://localhost:8000
+    description: Through the Kong gateway
+security:
+  - apiKey: []
+paths:
+  /webhooks/{provider}:
+    post:
+      operationId: receiveWebhook
+      summary: Receive a signed provider webhook (exactly once per provider event id)
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [payflow, crm, ledger] } }
+        - name: Webhook-Signature
+          in: header
+          required: true
+          description: "t=<unix seconds>,v1=<hex HMAC-SHA256 of '<t>.<body>' with the provider secret>"
+          schema: { type: string, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderEvent' }
+      responses:
+        '200': { description: First delivery accepted, content: { application/json: { schema: { $ref: '#/components/schemas/Intake' } } } }
+        '208': { description: Duplicate delivery, already accepted (no new work), content: { application/json: { schema: { $ref: '#/components/schemas/Intake' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/events:
+    get:
+      operationId: listEvents
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [accepted, done, dead] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: Latest events, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Event' } } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/dead-letters:
+    get:
+      operationId: listDeadLetters
+      responses:
+        '200': { description: Open dead letters, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DeadLetter' } } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/dead-letters/{id}/replay:
+    post:
+      operationId: replayDeadLetter
+      summary: Run the work again with the same idempotency keys (no double side effects)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '202': { description: Replay started, content: { application/json: { schema: { $ref: '#/components/schemas/Replay' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/audit/verify:
+    get:
+      operationId: verifyAudit
+      responses:
+        '200': { description: Chain check, content: { application/json: { schema: { $ref: '#/components/schemas/AuditCheck' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/subscriptions:
+    post:
+      operationId: createSubscription
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/NewSubscription' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Subscription' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/stats:
+    get:
+      operationId: stats
+      responses:
+        '200': { description: Counters, content: { application/json: { schema: { type: object, additionalProperties: { type: integer } } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    apiKey: { type: apiKey, in: header, name: apikey }
+  responses:
+    Problem:
+      description: RFC 9457 problem
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  schemas:
+    ProviderEvent:
+      type: object
+      required: [id, type, data]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 128 }
+        type: { type: string, minLength: 1, maxLength: 64 }
+        created: { type: integer }
+        data: { type: object }
+    Intake:
+      type: object
+      required: [event_id, workflow_id, duplicate]
+      properties:
+        event_id: { type: string }
+        workflow_id: { type: string }
+        duplicate: { type: boolean }
+    Event:
+      type: object
+      required: [provider, event_id, event_type, status, deliveries, received_at]
+      properties:
+        provider: { type: string }
+        event_id: { type: string }
+        event_type: { type: string }
+        status: { type: string, enum: [accepted, done, dead] }
+        deliveries: { type: integer }
+        received_at: { type: string, format: date-time }
+    DeadLetter:
+      type: object
+      required: [id, kind, ref, reason, attempts, created_at]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [payment_sync, delivery] }
+        ref: { type: string }
+        reason: { type: string }
+        attempts: { type: integer }
+        created_at: { type: string, format: date-time }
+    Replay:
+      type: object
+      required: [id, workflow_id]
+      properties:
+        id: { type: integer }
+        workflow_id: { type: string }
+    AuditCheck:
+      type: object
+      required: [entries, intact]
+      properties:
+        entries: { type: integer }
+        intact: { type: boolean }
+        first_broken_seq: { type: [integer, 'null'] }
+    NewSubscription:
+      type: object
+      required: [url, event_types]
+      properties:
+        url: { type: string, format: uri, pattern: '^https?://', maxLength: 512 }
+        event_types: { type: array, minItems: 1, items: { type: string, enum: [invoice.created, payment.dead] } }
+    Subscription:
+      allOf:
+        - $ref: '#/components/schemas/NewSubscription'
+        - type: object
+          required: [id, secret]
+          properties:
+            id: { type: string, format: uuid }
+            secret: { type: string, description: Shown once; signs outbound deliveries }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
