@@ -1,0 +1,100 @@
+{
+ "events": 5000,
+ "burst": {
+  "unique_events": 5000,
+  "sent": 5501,
+  "invalid": 84,
+  "statuses": {
+   "200": 5000,
+   "208": 501
+  },
+  "seconds": 30.03,
+  "per_second": 183.2
+ },
+ "settle_seconds": 176.9,
+ "total_seconds": 207.0,
+ "events_per_second_end_to_end": 24.2,
+ "providers": {
+  "webhooks_sent": 5501,
+  "webhook_duplicates_sent": 501,
+  "crm_upserts": 5000,
+  "crm_429": 340,
+  "crm_503": 267,
+  "ledger_created": 4916,
+  "ledger_idempotent_hits": 156,
+  "ledger_500": 451,
+  "ledger_500_after_create": 156,
+  "ledger_422": 84,
+  "subscriber_ok": 760,
+  "subscriber_503": 192,
+  "subscriber_bad_signature": 0,
+  "customers": 2420,
+  "invoices": 4916,
+  "subscriber_unique_events": 760,
+  "subscriber_duplicate_deliveries": 0
+ },
+ "passed": 12,
+ "checks": 12,
+ "detail": [
+  [
+   true,
+   "first deliveries accepted (200)",
+   "{'200': 5000, '208': 501}"
+  ],
+  [
+   true,
+   "duplicate deliveries answered 208, no new work",
+   "501"
+  ],
+  [
+   true,
+   "one inbox row per unique event",
+   "5000 of 5000"
+  ],
+  [
+   true,
+   "one invoice per valid payment",
+   "4916 invoices, 4916 valid payments"
+  ],
+  [
+   true,
+   "no invoice created twice",
+   "created 4916, unique 4916"
+  ],
+  [
+   true,
+   "exactly the invalid payments dead-lettered",
+   "84 dead, 84 invalid"
+  ],
+  [
+   true,
+   "every event started a workflow (outbox drained)",
+   "0 not started"
+  ],
+  [
+   true,
+   "every invoice.created reached the subscriber",
+   "4916 of 4916; 1262 failed attempts retried"
+  ],
+  [
+   true,
+   "audit chain intact",
+   "22362 entries"
+  ],
+  [
+   true,
+   "a forged audit row is detected (in a rolled-back transaction)",
+   "first broken seq 11181"
+  ],
+  [
+   true,
+   "replayed dead letters each create one invoice",
+   "84 replayed, invoices 5000"
+  ],
+  [
+   true,
+   "a dead letter cannot be replayed twice",
+   "second replay answered 409"
+  ]
+ ]
+}

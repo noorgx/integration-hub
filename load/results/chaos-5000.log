@@ -1,0 +1,15 @@
+burst {'unique_events': 5000, 'sent': 5501, 'invalid': 84, 'statuses': {'200': 5000, '208': 501}, 'seconds': 30.03, 'per_second': 183.2}
+PASS first deliveries accepted (200): {'200': 5000, '208': 501}
+PASS duplicate deliveries answered 208, no new work: 501
+PASS one inbox row per unique event: 5000 of 5000
+PASS one invoice per valid payment: 4916 invoices, 4916 valid payments
+PASS no invoice created twice: created 4916, unique 4916
+PASS exactly the invalid payments dead-lettered: 84 dead, 84 invalid
+PASS every event started a workflow (outbox drained): 0 not started
+PASS every invoice.created reached the subscriber: 4916 of 4916; 1262 failed attempts retried
+PASS audit chain intact: 22362 entries
+PASS a forged audit row is detected (in a rolled-back transaction): first broken seq 11181
+PASS replayed dead letters each create one invoice: 84 replayed, invoices 5000
+PASS a dead letter cannot be replayed twice: second replay answered 409
+
+12 of 12 checks passed; 5000 events settled in 176.9 s (24.2 events/s end to end)

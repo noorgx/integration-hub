@@ -51,8 +51,10 @@ sessionStorage.setItem('apikey', key);
 const api = (path, opts = {}) => fetch(path, { ...opts, headers: { apikey: key } }).then(r => r.ok ? r.json() : Promise.reject(r.status));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const t = s => new Date(s).toLocaleTimeString();
+// Reasons carry the provider's JSON body; show its message.
+const reason = r => { const m = r.match(/error\\?":\\?"([^"\\]+)/); return m ? r.split(':')[0] + ': ' + m[1] : r; };
 async function load() {
-  const [s, dl, ev, au] = await Promise.all([api('/api/stats'), api('/api/dead-letters'),
+  const [s, dl, ev, au] = await Promise.all([api('/api/stats'), api('/api/dead-letters').then(d => d.slice(0, 8)),
     api('/api/events?limit=25' + (status.value ? '&status=' + status.value : '')), api('/api/audit/verify')]);
   const tiles = [['Events', s.events], ['Deliveries received', s.deliveries_received], ['Done', s.done], ['Dead', s.dead],
                  ['Outbound delivered', s.outbound_delivered], ['Audit entries', s.audit_entries]];
@@ -60,7 +62,7 @@ async function load() {
   document.getElementById('audit').innerHTML = au.intact ? `<span class="pill ok">audit chain intact, ${au.entries.toLocaleString()} entries</span>`
     : `<span class="pill broken">audit chain broken at ${au.first_broken_seq}</span>`;
   document.getElementById('dl').innerHTML = dl.length ? dl.map(d => `<tr><td>${d.id}</td><td>${esc(d.kind)}</td><td>${esc(d.ref)}</td>
-    <td class="wrap">${esc(d.reason)}</td><td class="r">${d.attempts}</td><td>${t(d.created_at)}</td>
+    <td class="wrap" title="${esc(d.reason)}">${esc(reason(d.reason))}</td><td class="r">${d.attempts}</td><td>${t(d.created_at)}</td>
     <td><button onclick="replay(${d.id})">Replay</button></td></tr>`).join('') : '<tr><td colspan="7" class="muted">None open</td></tr>';
   document.getElementById('ev').innerHTML = ev.map(e => `<tr><td>${esc(e.provider)}</td><td>${esc(e.event_id)}</td><td>${esc(e.event_type)}</td>
     <td><span class="pill ${e.status}">${e.status}</span></td><td class="r">${e.deliveries}</td><td>${t(e.received_at)}</td></tr>`).join('');
