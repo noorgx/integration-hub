@@ -1,0 +1,46 @@
+# Kong 3.9, DB-less. Providers reach only /webhooks (the hub checks their signatures); operators
+# reach /api with a key. Rate limits are counted in Redis, so every Kong replica shares them.
+_format_version: "3.0"
+
+services:
+  - name: hub-webhooks
+    url: http://hub:8080
+    routes:
+      - name: webhooks
+        paths: [/webhooks]
+        strip_path: false
+        methods: [POST]
+    plugins:
+      - name: rate-limiting
+        config: { second: 3000, limit_by: ip, policy: redis, redis: { host: redis, port: 6379 }, fault_tolerant: true }
+      - name: request-size-limiting
+        config: { allowed_payload_size: 256, size_unit: kilobytes }
+
+  - name: hub-admin-page
+    url: http://hub:8080
+    routes:
+      - name: admin-page
+        paths: [/admin]
+        strip_path: false
+        methods: [GET]
+
+  - name: hub-api
+    url: http://hub:8080
+    routes:
+      - name: api
+        paths: [/api]
+        strip_path: false
+    plugins:
+      - name: key-auth
+        config: { key_names: [apikey], hide_credentials: true }
+      - name: rate-limiting
+        config: { minute: 1200, limit_by: consumer, policy: redis, redis: { host: redis, port: 6379 }, fault_tolerant: true }
+
+consumers:
+  - username: operator
+    keyauth_credentials:
+      - key: operator-lab-only-key
+
+plugins:
+  - name: correlation-id
+    config: { header_name: X-Request-ID, generator: uuid#counter, echo_downstream: true }

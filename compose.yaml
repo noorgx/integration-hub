@@ -1,0 +1,92 @@
+name: integration-hub
+
+x-secrets: &secrets
+  SECRET_PAYFLOW: payflow-lab-only
+  SECRET_CRM: crm-lab-only
+  SECRET_LEDGER: ledger-lab-only
+
+x-app-db: &app-db
+  DATABASE_URL: postgresql://hub_app:hub-app-lab-only@db:5432/hub
+
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_USER: hub, POSTGRES_PASSWORD: hub-lab-only, POSTGRES_DB: hub }
+    command: ["postgres", "-c", "max_connections=300"]
+    ports: ["127.0.0.1:5450:5432"]
+    volumes: [./db/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro, ./db/schema.sql:/schema/schema.sql:ro, pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "hub", "-d", "hub"], interval: 3s, retries: 40 }
+    mem_limit: 1g
+
+  redis:
+    image: redis:7-alpine
+    mem_limit: 256m
+
+  # Temporal dev server (single binary, SQLite on a volume). Production: Temporal Cloud or a cluster.
+  temporal:
+    image: temporalio/temporal:1.10.2
+    # WAL + synchronous=normal: measured 6 ms per fsync on this disk, which capped the whole pipeline.
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db", "--ui-port", "8233", "--log-level", "warn",
+              "--sqlite-pragma", "journal_mode=wal", "--sqlite-pragma", "synchronous=normal"]
+    user: "0:0"  # the image's user cannot write to a fresh volume; dev server only
+    volumes: [temporal:/data]
+    ports: ["127.0.0.1:8233:8233"]
+    mem_limit: 1g
+
+  kong:
+    image: kong:3.9.5
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 127.0.0.1:8001
+      KONG_PROXY_ACCESS_LOG: "off"
+      KONG_NGINX_WORKER_PROCESSES: "4"
+    volumes: [./kong/kong.yml:/kong/kong.yml:ro]
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: [hub, redis]
+    healthcheck: { test: ["CMD", "kong", "health"], interval: 5s, retries: 30 }
+    mem_limit: 512m
+
+  hub:
+    image: integration-hub-rust
+    build: ./rust
+    command: ["hub"]
+    environment: { <<: [*secrets, *app-db], DB_POOL: "40" }
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "curl", "-sf", "http://localhost:8080/health"], interval: 3s, retries: 40 }
+    mem_limit: 256m
+
+  connectors:
+    image: integration-hub-rust
+    command: ["connectors"]
+    environment: { REDIS_URL: "redis://redis:6379", PROVIDERS_URL: "http://providers:9000" }
+    depends_on: [redis, providers]
+    mem_limit: 256m
+
+  providers:
+    build: ./providers
+    environment: { <<: *secrets, HUB_WEBHOOK_URL: "http://kong:8000/webhooks" }
+    ports: ["127.0.0.1:9000:9000"]
+    mem_limit: 512m
+
+  worker:
+    image: integration-hub-workflows
+    build: ./workflows
+    environment: { <<: *app-db, TEMPORAL_ADDRESS: "temporal:7233", CONNECTORS_URL: "http://connectors:8081" }
+    depends_on: [temporal, connectors, db]
+    restart: on-failure
+    mem_limit: 768m
+    deploy: { replicas: 3 }  # measured: one Node worker saturates one core at about 60 events/s
+
+  dispatcher:
+    image: integration-hub-workflows
+    command: ["node", "dist/src/dispatcher.js"]
+    environment: { <<: *app-db, TEMPORAL_ADDRESS: "temporal:7233", DELIVERY_BACKOFF_MS: "1000" }
+    depends_on: [temporal, db]
+    restart: on-failure
+    mem_limit: 512m
+
+volumes:
+  pgdata: {}
+  temporal: {}
