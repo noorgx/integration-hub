@@ -1,0 +1,49 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: rust } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy, rustfmt }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: rust }
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  workflows:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: workflows } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: workflows/package-lock.json }
+      - run: npm ci && npx tsc -p . && npm test
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: deploy/terraform } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive && terraform init -backend=false && terraform validate
+
+  chaos:
+    needs: [rust, workflows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up -d --build --wait db hub kong
+      - run: docker compose up -d
+      - run: python3 scripts/chaos.py 1000
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: chaos, path: load/results }
