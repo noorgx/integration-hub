@@ -1,0 +1,3 @@
+01-operator.png: "Operator view"
+02-temporal-workflows.png: "Temporal workflows: 10,186 run (payments plus deliveries), 0 failed"
+03-temporal-history.png: "Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key"

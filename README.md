@@ -1,16 +1,13 @@
 # Integration hub: durable API and webhook platform
 
-Showcase project. The payment, CRM and accounting providers are simulators (generic names, no real brands) that misbehave on purpose. Runs locally on Docker; the AWS deploy is Terraform.
+Showcase project. One hub between a company's systems and outside APIs. The payment, CRM and accounting providers are simulators (generic names, no real brands) that misbehave on purpose. Runs locally on Docker; the AWS deploy is Terraform.
 
-One hub between a company's systems and outside APIs:
-
-- **Exactly-once webhooks**: signature and replay-window checks; one inbox row per provider event; duplicates get 208 and create no work
-- **Durable workflows**: Temporal, started from a transactional outbox
-- **Idempotency**: every provider write carries a key that survives retries and replays
-- **Rate limits**: shared token buckets in Redis; the provider's Retry-After is honored exactly
-- **Dead-letter queue**: permanent or exhausted failures go there, and replay is safe
-- **Outbound webhooks**: signed, with durable backoff
-- **Audit**: a hash-chained log that detects edits
+- **Exactly-once webhooks:** signature and replay-window checks; one inbox row per provider event; duplicates get 208 and create no work.
+- **Durable workflows:** Temporal, started from a transactional outbox.
+- **Idempotency:** every provider write carries a key that survives retries and replays.
+- **Rate limits:** shared token buckets in Redis; the provider's Retry-After is honored exactly.
+- **Dead-letter queue:** permanent or exhausted failures go there, and replay is safe.
+- **Outbound webhooks and audit:** signed, with durable backoff; a hash-chained log detects edits.
 
 ![Operator view](docs/screenshots/01-operator.png)
 
@@ -35,15 +32,15 @@ Chaos test, 5,000 payment events. The providers fail on purpose throughout: 10% 
 
 Temporal ran 10,186 workflows (payments plus deliveries), 0 failed.
 
-| | |
-|---|---|
-| ![Workflows](docs/screenshots/02-temporal-workflows.png) | ![History](docs/screenshots/03-temporal-history.png) |
+## What testing found
 
-The history on the right: `createInvoice` failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key.
+- **Temporal's SQLite capped everything**: median intake-to-settle was 68 s, with workflow tasks waiting 2 to 15 s at idle CPU. A sync-write test showed 6 ms per fsync on the Docker disk. WAL with `synchronous=normal` brought 200 events from over 2 minutes to about 20 s. Production uses Temporal Cloud.
+- **Default worker pollers left tasks queued**; autoscaling pollers and a 5,000-workflow cache, then 3 worker replicas once one Node process hit 100% of a core.
+- **An earlier test run replayed this run's dead letters** (shared prefix, still running in the background); caught by the dead-letter count, the run was discarded and redone on a clean slate.
+- **Audit hashes depended on the session time zone** (`timestamptz::text`); hashed as epoch microseconds instead.
+- **Temporal's image cannot write to a fresh volume** as its default user; the dev server runs as root.
 
 ## How it works
-
-![Containers](docs/diagrams/2-containers.png)
 
 1. **Kong** (DB-less) routes `/webhooks` to the hub, checks the operator key on `/api`, rate-limits in Redis, adds request ids.
 2. **hub** (Rust, axum) verifies `t=<ts>,v1=<HMAC-SHA256>` within 5 minutes, then in one transaction: `INSERT ... ON CONFLICT` on `(provider, event_id)`, an audit entry, `NOTIFY`. First delivery 200, duplicate 208, database error 503 (the provider retries).
@@ -52,22 +49,30 @@ The history on the right: `createInvoice` failed twice on injected ledger 500s, 
 5. **connectors** (Rust) hold one token bucket per provider in Redis (atomic Lua), turn 429 into Retry-After, 5xx into retryable, 4xx into permanent.
 6. Failures: transient ones retry (1 s doubling to 30 s, 8 attempts); 429 waits exactly Retry-After; 422 goes straight to `dead_letters`. An operator replays after the fix; the same keys mean no double invoice.
 
-| | |
-|---|---|
-| ![Context](docs/diagrams/1-context.png) | ![Deployment](docs/diagrams/3-deployment.png) |
-| ![Data flow](docs/diagrams/4-data-flow.png) | ![Sequence](docs/diagrams/5-sequence.png) |
-| ![Use cases](docs/diagrams/6-use-cases.png) | ![Modules](docs/diagrams/7-modules.png) |
-| ![Data model](docs/diagrams/8-data-model.png) | ![State machines](docs/diagrams/9-state-machines.png) |
+Contract: `contracts/openapi.yaml` (OpenAPI 3.1).
 
-Decisions in `docs/adr/`: exactly-once intake, outbox dispatcher, retries and idempotency and DLQ, rate limits in Redis, tamper-evident audit. Contract: `contracts/openapi.yaml` (OpenAPI 3.1).
+## Screenshots
 
-## What testing found
+<!-- gallery:screenshots:start -->
+3 screenshots from local runs (showcase, not client data).
 
-- **Temporal's SQLite capped everything**: median intake-to-settle was 68 s, with workflow tasks waiting 2 to 15 s at idle CPU. A sync-write test showed 6 ms per fsync on the Docker disk. WAL with `synchronous=normal` brought 200 events from over 2 minutes to about 20 s. Production uses Temporal Cloud.
-- **Default worker pollers left tasks queued**; autoscaling pollers and a 5,000-workflow cache, then 3 worker replicas once one Node process hit 100% of a core.
-- **An earlier test run replayed this run's dead letters** (shared prefix, still running in the background); caught by the dead-letter count, the run was discarded and redone on a clean slate.
-- **Audit hashes depended on the session time zone** (`timestamptz::text`); hashed as epoch microseconds instead.
-- **Temporal's image cannot write to a fresh volume** as its default user; the dev server runs as root.
+<table>
+<tr><td width="50%" valign="top"><a href="docs/screenshots/01-operator.png"><img src="docs/screenshots/01-operator.png" alt="Operator view"></a><br><sub>Operator view</sub></td><td width="50%" valign="top"><a href="docs/screenshots/02-temporal-workflows.png"><img src="docs/screenshots/02-temporal-workflows.png" alt="Temporal workflows: 10,186 run (payments plus deliveries), 0 failed"></a><br><sub>Temporal workflows: 10,186 run (payments plus deliveries), 0 failed</sub></td></tr>
+<tr><td width="50%" valign="top"><a href="docs/screenshots/03-temporal-history.png"><img src="docs/screenshots/03-temporal-history.png" alt="Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key"></a><br><sub>Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key</sub></td></tr>
+</table>
+<!-- gallery:screenshots:end -->
+
+## Architecture
+
+<!-- gallery:architecture:start -->
+Nine draw.io diagrams; source in `docs/diagrams/architecture.drawio`. Click for full size.
+
+<table>
+<tr><td width="33%" valign="top"><a href="docs/diagrams/1-context.png"><img src="docs/diagrams/1-context.png" alt="1. System context"></a><br><sub>1. System context</sub></td><td width="33%" valign="top"><a href="docs/diagrams/2-containers.png"><img src="docs/diagrams/2-containers.png" alt="2. Containers"></a><br><sub>2. Containers</sub></td><td width="33%" valign="top"><a href="docs/diagrams/3-deployment.png"><img src="docs/diagrams/3-deployment.png" alt="3. Deployment"></a><br><sub>3. Deployment</sub></td></tr>
+<tr><td width="33%" valign="top"><a href="docs/diagrams/4-data-flow.png"><img src="docs/diagrams/4-data-flow.png" alt="4. Data flow"></a><br><sub>4. Data flow</sub></td><td width="33%" valign="top"><a href="docs/diagrams/5-sequence.png"><img src="docs/diagrams/5-sequence.png" alt="5. Sequence"></a><br><sub>5. Sequence</sub></td><td width="33%" valign="top"><a href="docs/diagrams/6-use-cases.png"><img src="docs/diagrams/6-use-cases.png" alt="6. Use cases"></a><br><sub>6. Use cases</sub></td></tr>
+<tr><td width="33%" valign="top"><a href="docs/diagrams/7-modules.png"><img src="docs/diagrams/7-modules.png" alt="7. Modules"></a><br><sub>7. Modules</sub></td><td width="33%" valign="top"><a href="docs/diagrams/8-data-model.png"><img src="docs/diagrams/8-data-model.png" alt="8. Data model"></a><br><sub>8. Data model</sub></td><td width="33%" valign="top"><a href="docs/diagrams/9-state-machines.png"><img src="docs/diagrams/9-state-machines.png" alt="9. State machines"></a><br><sub>9. State machines</sub></td></tr>
+</table>
+<!-- gallery:architecture:end -->
 
 ## Run it
 
@@ -84,7 +89,7 @@ python scripts/chaos.py 5000          # burst, wait, check exactly-once, tamper 
   - Rust: `cargo test` in `rust/` (signatures)
   - workflows: `npm test` in `workflows/` (Temporal time-skipping server)
 
-## AWS deploy
+## Cloud version
 
 `deploy/terraform`:
 - VPC over 2 AZs, with ECS Fargate (ARM64) in private subnets: Kong x2, hub x2, connectors x2, worker x2, dispatcher x1.
@@ -102,6 +107,16 @@ python scripts/chaos.py 5000          # burst, wait, check exactly-once, tamper 
 | Temporal Cloud (about 10 actions per payment, 1M payments/month) | about USD 250 |
 | CloudWatch, Secrets Manager, ECR | about USD 30 |
 | **Total** | **about USD 965** |
+
+## Decisions
+
+<!-- gallery:decisions:start -->
+- [0001. Exactly-once intake: one unique key, one transaction](docs/adr/0001-exactly-once-intake.md)
+- [0002. Workflows start from an outbox, not from the request](docs/adr/0002-outbox-dispatcher.md)
+- [0003. Retries in Temporal, idempotency at the provider, a dead-letter queue for the rest](docs/adr/0003-retries-idempotency-dlq.md)
+- [0004. Rate limits as shared token buckets in Redis](docs/adr/0004-rate-limits-in-redis.md)
+- [0005. Hash-chained audit log in Postgres](docs/adr/0005-tamper-evident-audit.md)
+<!-- gallery:decisions:end -->
 
 ## Limits
 
