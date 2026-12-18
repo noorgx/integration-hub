@@ -45,8 +45,13 @@ def wait_settled(expected, timeout_s=900):
     return req("GET", f"{KONG}/api/stats", headers=KEY), time.time() - t0
 
 
+leftover = psql("SELECT (SELECT count(*) FROM subscriptions) + (SELECT count(*) FROM inbox) + (SELECT count(*) FROM dead_letters)")
+if leftover != "0":
+    sys.exit(f"the hub database holds {leftover} rows from an earlier run (old subscriptions keep delivering with old secrets); "
+             "start clean: docker compose down -v && docker compose up -d --build")
+
 req("POST", f"{PROV}/admin/reset")
-sub = req("POST", f"{KONG}/api/subscriptions", {"url": "http://providers:9000/subscriber/hooks", "event_types": ["invoice.created"]}, KEY)
+sub =req("POST", f"{KONG}/api/subscriptions", {"url": "http://providers:9000/subscriber/hooks", "event_types": ["invoice.created"]}, KEY)
 req("POST", f"{PROV}/admin/subscriber-secret?secret={sub['secret']}")
 before = req("GET", f"{KONG}/api/stats", headers=KEY)
 

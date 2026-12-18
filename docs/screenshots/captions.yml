@@ -1,3 +1,5 @@
 01-operator.png: "Operator view"
 02-temporal-workflows.png: "Temporal workflows: 10,186 run (payments plus deliveries), 0 failed"
 03-temporal-history.png: "Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key"
+04-chaos-run.png: "Chaos run on clean volumes: 12 of 12 checks, 5,000 events settled in 201 s, 106 dead letters replayed once each"
+05-operator-after-replay.png: "Operator view after the run: 5,000 done, 0 dead, 5,000 outbound delivered, audit chain intact"

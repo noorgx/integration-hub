@@ -32,12 +32,15 @@ Chaos test, 5,000 payment events. The providers fail on purpose throughout: 10% 
 
 Temporal ran 10,186 workflows (payments plus deliveries), 0 failed.
 
+Rerun 2026-12-18 on clean volumes: 12 of 12 checks, 5,000 events settled in 201 s, 106 invalid payments dead-lettered and replayed into 106 invoices.
+
 ## What testing found
 
 - **Temporal's SQLite capped everything**: median intake-to-settle was 68 s, with workflow tasks waiting 2 to 15 s at idle CPU. A sync-write test showed 6 ms per fsync on the Docker disk. WAL with `synchronous=normal` brought 200 events from over 2 minutes to about 20 s. Production uses Temporal Cloud.
 - **Default worker pollers left tasks queued**; autoscaling pollers and a 5,000-workflow cache, then 3 worker replicas once one Node process hit 100% of a core.
 - **An earlier test run replayed this run's dead letters** (shared prefix, still running in the background); caught by the dead-letter count, the run was discarded and redone on a clean slate.
 - **Audit hashes depended on the session time zone** (`timestamptz::text`); hashed as epoch microseconds instead.
+- **A rerun on the old volumes failed 1 of 12 checks**: a subscription left from an earlier run kept signing with its old secret, its 4,904 deliveries were dead-lettered (401), and they filled the 200 rows the dead-letter list returns, so the replay step found none. `chaos.py` now refuses to start on leftover rows.
 - **Temporal's image cannot write to a fresh volume** as its default user; the dev server runs as root.
 
 ## How it works
@@ -54,11 +57,12 @@ Contract: `contracts/openapi.yaml` (OpenAPI 3.1).
 ## Screenshots
 
 <!-- gallery:screenshots:start -->
-3 screenshots from local runs (showcase, not client data).
+5 screenshots from local runs (showcase, not client data).
 
 <table>
 <tr><td width="50%" valign="top"><a href="docs/screenshots/01-operator.png"><img src="docs/screenshots/01-operator.png" alt="Operator view"></a><br><sub>Operator view</sub></td><td width="50%" valign="top"><a href="docs/screenshots/02-temporal-workflows.png"><img src="docs/screenshots/02-temporal-workflows.png" alt="Temporal workflows: 10,186 run (payments plus deliveries), 0 failed"></a><br><sub>Temporal workflows: 10,186 run (payments plus deliveries), 0 failed</sub></td></tr>
-<tr><td width="50%" valign="top"><a href="docs/screenshots/03-temporal-history.png"><img src="docs/screenshots/03-temporal-history.png" alt="Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key"></a><br><sub>Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key</sub></td></tr>
+<tr><td width="50%" valign="top"><a href="docs/screenshots/03-temporal-history.png"><img src="docs/screenshots/03-temporal-history.png" alt="Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key"></a><br><sub>Workflow history: createInvoice failed twice on injected ledger 500s, then succeeded on attempt 3 with the same key</sub></td><td width="50%" valign="top"><a href="docs/screenshots/04-chaos-run.png"><img src="docs/screenshots/04-chaos-run.png" alt="Chaos run on clean volumes: 12 of 12 checks, 5,000 events settled in 201 s, 106 dead letters replayed once each"></a><br><sub>Chaos run on clean volumes: 12 of 12 checks, 5,000 events settled in 201 s, 106 dead letters replayed once each</sub></td></tr>
+<tr><td width="50%" valign="top"><a href="docs/screenshots/05-operator-after-replay.png"><img src="docs/screenshots/05-operator-after-replay.png" alt="Operator view after the run: 5,000 done, 0 dead, 5,000 outbound delivered, audit chain intact"></a><br><sub>Operator view after the run: 5,000 done, 0 dead, 5,000 outbound delivered, audit chain intact</sub></td></tr>
 </table>
 <!-- gallery:screenshots:end -->
 
@@ -81,6 +85,7 @@ Needs Docker.
 ```bash
 docker compose up -d --build          # Postgres, Redis, Temporal, Kong, hub, connectors, worker x3, dispatcher, simulators
 python scripts/chaos.py 5000          # burst, wait, check exactly-once, tamper test, replay
+docker compose down -v                # before the next run: chaos.py refuses a database with rows left over
 ```
 
 - Operator page: http://localhost:8000/admin (key: `operator-lab-only-key`, lab only)
